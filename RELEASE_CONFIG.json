@@ -1,0 +1,15 @@
+{
+  "package": "delta-evidence-reader",
+  "version": "0.1.0-rc1",
+  "selected_reader": "bounded_content_addressed_lru",
+  "reference_reader": "phase2_uncached",
+  "supported_arms": ["D_certificate", "E_certificate_gzip"],
+  "default_cache_capacity": 32,
+  "default_cache_max_bytes": 1048576,
+  "runtime_dependencies": "python-standard-library-only",
+  "network": "none",
+  "adaptive_policies_included": false,
+  "private_phase41_measurements_included": false,
+  "license": "MIT",
+  "copyright": "Copyright (c) 2026 Nikhita Shankar"
+}
