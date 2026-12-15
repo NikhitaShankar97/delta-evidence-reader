@@ -1,26 +1,11 @@
-# DELTA Evidence Reader 0.1.0-rc1 — Proposed release notes
+# DELTA Evidence Reader 0.1.0-rc1 — release-candidate notes
 
-**Release candidate v0.1.0-rc1.**
+This is the first public source release candidate for DELTA Evidence Reader, a small offline Python tool for reading and checking stored verification evidence.
 
-This initial release candidate packages a bounded, content-addressed LRU reader for the DELTA `D_certificate` and `E_certificate_gzip` evidence formats. It also includes an uncached reference reader, synthetic fixture, integrity tests, and offline reproduction instructions.
+It reconstructs records from shared evidence bodies, validates content hashes and manifests, and includes a bounded LRU cache that avoids repeated body loads when there is enough reuse. The uncached reader is also included.
 
-### Included
+The repository includes a synthetic 12-record example, 16 packaged correctness tests, and instructions for running them locally. The original offline release-candidate test run passed all 16 tests. GitHub Actions also tests subsequent pushes.
 
-- Read and reconstruct certificate evidence with validated SHA-256 body digests.
-- Validate the complete representation manifest before and after reads.
-- Use a bounded cache of immutable parsed bodies when content repeats.
-- Detect missing/corrupt/changed evidence and fail closed.
-- Compare behavior with an uncached reference path.
-- Run without third-party Python runtime dependencies or external services.
+**Limits:** The tool supports only `D_certificate` and `E_certificate_gzip`. It does not verify arbitrary SQL or prove the correctness of a transformation. Caching is not always faster; low- and moderate-reuse workloads can regress. No general performance advantage is claimed.
 
-### Verification
-
-The isolated offline release candidate tests passed **16/16**. The included 12-record synthetic example reconstructed successfully with integrity validation. These are engineering tests, not a proof of arbitrary transformation correctness.
-
-### Limits and performance
-
-Cache benefit is workload-dependent; some low- and moderate-reuse conditions regress. No universal speedup claim. This is not DELTA Verify v0.1.0, a general SQL verifier, or a production-certified service. Private Phase 4.1 benchmark data is excluded.
-
-### Before publication
-
-Verify the owner-approved target repository, tag, release description, package hash, license, and provenance. Publication requires separate explicit authorization.
+Private Phase 4.1 measurements and adaptive-reader experiments are not included. The source repository is public, but no formal tagged prerelease or DOI has been created yet.

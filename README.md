@@ -1,42 +1,31 @@
 # DELTA Evidence Reader
 
-**Read verification evidence repeatedly. Reconstruct it faithfully. Detect when it changes.**
+**A small Python tool for checking and reading stored verification evidence.**
 
-DELTA Evidence Reader is a small, offline Python library for reading a defined, content-addressed certificate-evidence format. It reconstructs per-prefix records from shared evidence bodies, validates SHA-256 body digests and the representation manifest, and checks reconstruction against the supplied canonical records. A bounded LRU cache avoids reloading repeated bodies; an uncached reader is included as a reference and fallback.
+Imagine running the same data check after each update to a dataset. The results may refer to the same evidence over and over again. Keeping a separate copy for every step wastes space; repeatedly loading the same stored evidence wastes time.
 
-**Release candidate:** `0.1.0-rc1` · **License:** MIT · **Runtime:** Python standard library · **Status:** pre-publication staging; not production-certified.
+DELTA Evidence Reader reads a specific format that stores shared evidence once and refers back to it from individual records. It checks the stored files for corruption, rebuilds the records, and checks them against the expected records supplied by the caller. When several records point to the same body, a bounded cache can avoid loading that body again.
 
-> **Scope:** This is an evidence *reader*, not a general SQL verifier, database engine, AI evaluator, or replacement for DELTA Verify v0.1.0. It validates evidence representation and reconstruction; it does not independently prove that the original transformation or its reference was semantically correct.
+It runs locally with Python's standard library. No database, cloud account, or model API is needed.
 
-## Why it exists
+**Current version:** `0.1.0-rc1` (release candidate) · **License:** MIT · **Tested with:** Python 3.12
 
-Verification outputs can contain repeated material across many incremental states. Storing one body once is straightforward; reading it faithfully, handling corruption, and retaining an auditable path back to every record require a clear contract. This package provides that contract for two DELTA certificate representations.
+> **What this does not do:** It does not check whether a SQL query, financial calculation, or AI-generated transformation is correct. It checks whether evidence in the supported stored format can be read and reconstructed faithfully. Nor is it a substitute for a trusted digital signature or independently established reference data.
 
-| Capability | What is supported |
-|---|---|
-| Evidence reconstruction | `D_certificate` and `E_certificate_gzip` |
-| Integrity | Body SHA-256, complete manifest checks before and after a read, final reconstruction audit |
-| Repeated bodies | Bounded in-memory LRU of parsed immutable bodies |
-| Safe fallback | Uncached reference reader, selected with `cache_enabled=False` |
-| Failure behavior | Missing, malformed, changed or inconsistent evidence fails closed |
-| Offline use | No external database, model API, or network requirement |
+## Try it in a minute
 
-## Quick start
-
-Requirements: Python 3.12 is the pinned test environment. Other recent Python 3 versions are not independently validated here. No third-party runtime package is needed.
-
-Extract the release archive, then run from its root.
+You'll need Python 3.12 and a copy of this repository. Open a terminal in the repository's top-level folder.
 
 **Windows PowerShell**
 
 ```powershell
 $env:PYTHONPATH = (Join-Path (Get-Location) "src")
 python -B -m unittest discover -s tests -p "test_*.py" -v
-python examples\build_fixture.py
-python examples\run_example.py
+python examples/build_fixture.py
+python examples/run_example.py
 ```
 
-**macOS / Linux**
+**macOS or Linux**
 
 ```bash
 export PYTHONPATH="$PWD/src"
@@ -45,78 +34,87 @@ python3 examples/build_fixture.py
 python3 examples/run_example.py
 ```
 
-The included synthetic example reconstructs **12 records**; in the verified local run it reported `integrity_pass: true`, `body_loads: 6`, and `cache_hits: 6`. Its records include several status values; the printed sample's `status` field is not a substitute for independently checking a whole transformation.
+The first command runs the tests. The second creates a small, entirely synthetic example. The third reads it twice: once with caching and once without, then compares the results.
 
-## Python interface
+A successful run reports **12 reconstructed records**, `integrity_pass: true`, and, for the included example, **6 body loads and 6 cache hits**. The `PASS` printed by the example means its reconstruction checks succeeded; it does *not* mean an underlying data transformation has been proven correct.
+
+The fixture builder replaces only `examples/fixture/` in this checkout. Do not put your own data in that folder.
+
+## What is being checked?
+
+A few terms help explain the process:
+
+| Term | Meaning here |
+|---|---|
+| **Evidence body** | The shared piece of recorded verification information that can be referenced by several records. |
+| **Certificate** | A record pointing to an evidence body, along with its prefix, provenance, and other metadata. |
+| **Prefix** | One step in an incremental history: the state after processing events up to that point. |
+| **SHA-256 digest** | A fingerprint of file content used to detect unexpected changes. It is *not* a proof that the original content was correct. |
+| **Manifest** | The list of expected representation files and their fingerprints. |
+| **LRU cache** | A limited in-memory store that keeps recently used bodies, evicting older ones when full. |
+
+The reader verifies the representation manifest before and after reading, checks referenced bodies, reconstructs records, and compares them with the supplied expected records. If a required file is missing, damaged, or inconsistent, it raises an error instead of silently treating the read as successful.
+
+```mermaid
+flowchart TD
+    A[Certificates and stored evidence] --> B[Check file manifest]
+    B --> C[Read body or reuse a cached copy]
+    C --> D[Rebuild individual records]
+    D --> E[Check manifest again and compare records]
+    E --> F[Results and audit, or an error]
+```
+
+For precise details, see [the evidence contract](IMPLEMENTATION_AND_EVIDENCE_CONTRACT.md).
+
+## Using it in Python
 
 ```python
+import json
 from pathlib import Path
 from delta_reader import EvidenceReader, ReaderConfig
 
-reader = EvidenceReader(ReaderConfig(
-    cache_enabled=True,
-    cache_capacity=32,
-    cache_max_bytes=1_048_576,
-))
+fixture = Path("examples/fixture")
+expected = json.loads((fixture / "expected_records.json").read_text())
 
-# `records` must be the canonical certificate records for the representation.
-result = reader.read(records, "D_certificate", Path("examples/fixture"))
-assert result.audit["integrity_pass"]
-print(result.counters)
+reader = EvidenceReader(ReaderConfig(cache_enabled=True))
+result = reader.read(expected, "D_certificate", fixture)
+
+print(len(result.records))               # 12
+print(result.audit["integrity_pass"])   # True
+print(result.counters["cache_hits"])    # 6 for the included fixture
 ```
 
-For an uncached read, set `cache_enabled=False`. Cache limits are measured by entry count and canonical serialized body bytes, **not by process RSS**. A large body can be validated and returned without being retained in the cache.
+Set `PYTHONPATH` as shown in the quick start before running that snippet. The `expected` records are supplied by the caller; the reader does not generate an independent correctness oracle.
 
-### How the reader works
+To read without caching, use `ReaderConfig(cache_enabled=False)`. The defaults for caching are **32 entries** and **1 MiB of serialized body data**. These limits describe the cache, not the process's total RAM use.
 
-```mermaid
-flowchart LR
-    A[Certificate records + representation root] --> B[Manifest validation]
-    B --> C{Referenced body in cache?}
-    C -- Yes --> D[Reuse immutable parsed body]
-    C -- No --> E[Load, parse and verify SHA-256]
-    E --> F[Bounded LRU, when eligible]
-    F --> G[Reconstruct prefix record]
-    D --> G
-    G --> H[Manifest validation + final audit]
-    H --> I[Records and audit, or integrity error]
-```
+## Supported formats and limitations
 
-The manifest check is not optional on cache hits. This is a conceptual diagram; `src/phase3_reader.py` defines the actual behavior.
+The current reader supports only the DELTA research formats `D_certificate` and `E_certificate_gzip`. It does not accept arbitrary JSON evidence, SQL queries, or database tables.
 
-## Integrity and trust boundaries
+Caching helps most when many records reference the same body. It can make low- or moderate-reuse workloads slower because cache management has a cost. **We make no general speedup claim.** An uncached implementation remains included as a fallback.
 
-- The reader checks the representation files and supplied expected records; it does not establish that the expected records were authored independently or that their business policy is correct.
-- The whole representation manifest is checked around a read to detect changes. This is a local integrity check, not a cryptographic signature or a defense against every malicious actor.
-- The cache is instance-local and bounded by the configured count and body-byte budget. The default is 32 entries and 1 MiB of canonical body bytes.
-- Tests cover corruption, malformed inputs, missing bodies, eviction, manifest invalidation, status preservation, and reconstruction. Passing tests do not establish universal soundness.
+The SHA-256 and manifest checks can detect changes relative to the supplied manifest. They cannot establish who created that manifest, whether the expected records are trustworthy, or whether the original computation followed the right business rules. The included tests demonstrate specific cases; they are not a security certification.
 
-## Performance: the honest picture
+The original Phase 4.1 performance measurements are private and are not part of this repository.
 
-The bounded LRU can substantially reduce repeated reads on **high-reuse** histories. It can also regress low- or moderate-reuse histories because caching and integrity bookkeeping add overhead. We therefore make **no general speedup or state-of-the-art claim**. The uncached path is retained for comparison and fallback.
+## Files in this repository
 
-Private Phase 4.1 benchmark measurements, including `PERFORMANCE_RESULTS.csv`, are deliberately **not** included in the release candidate. A future public performance claim should be backed by independently reproducible, cleared benchmark data.
+| Location | What you'll find |
+|---|---|
+| `src/delta_reader.py` | The simple interface used in the example above. |
+| `src/phase3_reader.py` | The bounded cache and evidence reader. |
+| `src/phase2_original.py` | An uncached reader for comparison and fallback. |
+| `examples/` | A synthetic fixture builder and example runner. |
+| `tests/` | Correctness, corruption, and cache-behavior tests. |
+| `REPRODUCTION.md` | Detailed local and offline-container instructions. |
+| `IMPLEMENTATION_AND_EVIDENCE_CONTRACT.md` | File formats, checks, and failure behavior. |
+| `INTEGRITY_MANIFEST.csv` | SHA-256 hashes for the repository files at the documented revision. |
 
-## Project layout
+## Project status
 
-```text
-src/delta_reader.py       Public wrapper and configuration
-src/phase3_reader.py      Bounded content-addressed LRU
-src/phase2_original.py    Uncached reference reader
-tests/                   Correctness and corruption tests
-examples/                Deterministic synthetic fixture and runner
-REPRODUCTION.md          Offline reproduction instructions
-IMPLEMENTATION_AND_EVIDENCE_CONTRACT.md
-LICENSE                  MIT
-INTEGRITY_MANIFEST.csv    Content hashes
-```
+This is a public **release-candidate source repository**, not a formal tagged release or production-certified service. It is separate from [DELTA Verify](https://github.com/NikhitaShankar97/delta-verify), which has a different purpose and release history.
 
-## Compatibility and project identity
+If you use it in a research result, record the exact Git commit, Python version, and any evidence fixtures used. There is no DOI for this reader release candidate.
 
-DELTA Evidence Reader is a separate, first-party engineering release candidate. It is **not** DELTA Verify v0.1.0 and does not claim arbitrary SQL or financial semantics support. Only the two certificate formats listed above are supported.
-
-## Citing, issues, and contribution
-
-This package has not yet been publicly released or assigned a DOI. Do not invent a citation or archive URL. After an owner-authorized release, add the verified repository, version/tag, and citation metadata. For reproducibility, record the exact release archive hash and Python version.
-
-**License:** MIT, subject to the included `LICENSE` and notices. **Author/copyright:** see `LICENSE`.
+Licensed under [MIT](LICENSE). Bugs or confusing documentation can be reported through GitHub Issues.
